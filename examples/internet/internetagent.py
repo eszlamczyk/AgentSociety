@@ -9,12 +9,27 @@ import traceback
 
 import json_repair
 
-from agentsociety.agent import CitizenAgentBase
+from agentsociety.agent import CitizenAgentBase, FormatPrompt
 from agentsociety.cityagent import SocietyAgent
+from agentsociety.cityagent.blocks.economy_block import EconomyBlock
 from utils.antennas import ANTENNAS
 from utils.home_wifi import get_or_create_home_router, HOME_AT_DISTANCE
 from utils.websites import WEBSITE_DATABASE
-from utils.prompts import CUSTOM_DETAILED_PLAN_PROMPT, CUSTOM_BLOCK_DISPATCH_PROMPT, CHAT_REPLY_PROMPT
+from utils.prompts import (
+    CUSTOM_DETAILED_PLAN_PROMPT,
+    CUSTOM_BLOCK_DISPATCH_PROMPT,
+    CUSTOM_BLOCK_DISPATCH_SYSTEM_PROMPT,
+    CUSTOM_GUIDANCE_SELECTION_PROMPT,
+    CUSTOM_GUIDANCE_SELECTION_SYSTEM_PROMPT,
+    CUSTOM_INITIAL_NEEDS_PROMPT,
+    CUSTOM_INITIAL_NEEDS_SYSTEM_PROMPT,
+    CHAT_REPLY_PROMPT,
+    CHAT_REPLY_SYSTEM_PROMPT,
+    WEBSITE_SELECTION_SYSTEM_PROMPT,
+    WORKTIME_ESTIMATE_PROMPT,
+    WORKTIME_ESTIMATE_SYSTEM_PROMPT,
+    detailed_plan_system_prompt,
+)
 from utils.ict_devices import assign_devices_to_agent, get_device_awareness_text, ICTDevice
 from utils.device_logger import log_device_usage, log_internet_browsing, log_position_change
 from utils.needs_block_custom import TimeAwareNeedsBlock
@@ -34,6 +49,12 @@ _WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Satur
 # logged the FULL history at INFO on every received message, which was 12k+
 # lines and most of a 61 MB run.log on the 2026-10-10 run.
 LOG_CHAT_HISTORY = os.environ.get("LOG_CHAT_HISTORY", "0") == "1"
+# SocietyAgent.status_summary() asks the LLM for a 1-2 sentence status line for
+# every agent on every tick (51% of all LLM calls on the 2026-10-10 run). The
+# text is only written to the status table, never read back by a prompt, so it
+# is built from the same context fields instead. STATUS_SUMMARY_LLM=1 restores
+# the LLM call.
+STATUS_SUMMARY_LLM = os.environ.get("STATUS_SUMMARY_LLM", "0") == "1"
 # No hard caps/cooldowns on purpose: every received message gets a real
 # decision from the model (utils/prompts.py's CHAT_REPLY_PROMPT). Forcing a
 # close or ignoring a peer isn't natural behaviour — something important can
@@ -79,6 +100,7 @@ class InternetAgent(SocietyAgent):
         if agent_params:
             agent_params.plan_generation_prompt = CUSTOM_DETAILED_PLAN_PROMPT
             agent_params.block_dispatch_prompt = CUSTOM_BLOCK_DISPATCH_PROMPT
+            agent_params.need_initialization_prompt = CUSTOM_INITIAL_NEEDS_PROMPT
 
         super().__init__(
             id=id,
@@ -99,6 +121,8 @@ class InternetAgent(SocietyAgent):
             agent_context=self.context,
             initial_prompt=self.params.need_initialization_prompt,
         )
+
+        self._install_static_first_prompts()
 
         # Debug-only: log which top-level block step_execution() (societyagent.py:692)
         # actually selects for each step. Investigating why MoveBlock (see
@@ -139,6 +163,62 @@ class InternetAgent(SocietyAgent):
         self.home_leased_ips: dict[str, str] = {}  # device_id -> ip when on home WiFi
 
         print(f"$ANTENA$ - {self.name} initialized with interests: {self.interests} and {len(self.known_websites)} known websites.")
+
+    def _install_static_first_prompts(self):
+        """Attach the static system messages of the reordered prompts.
+
+        research_notes/scaling/05_prompt_reordering.md: vLLM caches KV blocks
+        by exact token prefix, so every prompt is laid out static text first
+        (system message), then the stable per-agent profile, then the
+        per-step fields. The vendored blocks build their FormatPrompt without
+        a system prompt and some of them expose no parameter for one, so the
+        instances are replaced here, after SocietyAgent.__init__ built them.
+        Only the layout changes; the text, the variables and the LLM calls
+        that use these prompts are the vendored ones.
+        """
+        # Top-level block dispatcher: selection rules -> system, task -> user.
+        # (SocietyAgent.__init__ registered the user part from
+        # params.block_dispatch_prompt without a system prompt.)
+        self.dispatcher.register_dispatcher_prompt(
+            CUSTOM_BLOCK_DISPATCH_PROMPT,
+            system_prompt=CUSTOM_BLOCK_DISPATCH_SYSTEM_PROMPT,
+        )
+        # PlanBlock: detailed plan (params.plan_generation_prompt is the user
+        # part; the step cap, previously ${context.max_plan_steps}, is fixed
+        # per run and is baked into the system part once here) and the
+        # guidance selection (vendored template, reordered copy).
+        self.plan_block.detail_prompt = FormatPrompt(
+            template=CUSTOM_DETAILED_PLAN_PROMPT,
+            system_prompt=detailed_plan_system_prompt(self.params.max_plan_steps),
+            memory=self.memory,
+        )
+        self.plan_block.guidance_prompt = FormatPrompt(
+            template=CUSTOM_GUIDANCE_SELECTION_PROMPT,
+            system_prompt=CUSTOM_GUIDANCE_SELECTION_SYSTEM_PROMPT,
+        )
+        # NeedsBlock: one-off satisfaction initialisation at step 0.
+        self.needs_block.initial_prompt = FormatPrompt(
+            template=CUSTOM_INITIAL_NEEDS_PROMPT,
+            system_prompt=CUSTOM_INITIAL_NEEDS_SYSTEM_PROMPT,
+            memory=self.memory,
+        )
+        # Vendored EconomyBlock -> WorkBlock time estimate.
+        for block in self.blocks or []:
+            if isinstance(block, EconomyBlock):
+                block.work_block.guidance_prompt = FormatPrompt(
+                    template=WORKTIME_ESTIMATE_PROMPT,
+                    system_prompt=WORKTIME_ESTIMATE_SYSTEM_PROMPT,
+                    memory=self.memory,
+                )
+
+    async def status_summary(self):
+        if STATUS_SUMMARY_LLM:
+            return await super().status_summary()
+        ctx = self.context
+        await self.memory.status.update(
+            "status_summary",
+            f"{ctx.current_intention} (need: {ctx.current_need}; plan: {ctx.plan_target}; feeling: {ctx.current_emotion})",
+        )
 
     async def forward(self):
         # Initialize ICT devices on first run (after memory is available)
@@ -500,11 +580,11 @@ class InternetAgent(SocietyAgent):
             sites_list = [f"{w['website']} (visited {w.get('count', 1)} times)" for w in top_sites]
             known_websites_context = f"\n\nAgent's frequently visited websites:\n" + "\n".join(f"- {s}" for s in sites_list)
 
-        # Build interests context
+        # Build interests context (stable per agent, so it leads the user message)
         interests_context = ""
         if self.interests:
             top_interests = sorted(self.interests.items(), key=lambda x: x[1], reverse=True)[:3]
-            interests_context = f"\n\nAgent's main interests: {', '.join(f'{k} ({v}/10)' for k, v in top_interests)}"
+            interests_context = f"Agent's main interests: {', '.join(f'{k} ({v}/10)' for k, v in top_interests)}\n\n"
 
         # Pull candidate sites from the database for this action type
         action_type_pools = {
@@ -530,25 +610,24 @@ class InternetAgent(SocietyAgent):
         random.shuffle(candidates)
         site_list = ", ".join(candidates[:15]) if candidates else "google.com"
 
-        prompt = f"""You are selecting a realistic website that an agent would visit for a specific action.
-
-Action type: {task_type}
-Action description: {action_description}{interests_context}
+        # Static rules -> system message; per-agent interests first in the user
+        # message, per-call fields and the shuffled site list last
+        # (research_notes/scaling/05_prompt_reordering.md).
+        prompt = f"""{interests_context}Action type: {task_type}
+Action description: {action_description}
 
 Choose ONE website from this list that best matches the action description:
 {site_list}
-
-Rules:
-1. Pick from the list above — do NOT invent a site not in the list
-2. Match the action as specifically as possible (recipe search → food site, email check → mail site)
-3. Return ONLY the domain (e.g., "kwestiasmaku.com"). No http://, no explanations.
 
 Website:"""
 
         try:
             # Use LLM to select website
             response = await self._toolbox.llm.atext_request(
-                dialog=[{"role": "user", "content": prompt}],
+                dialog=[
+                    {"role": "system", "content": WEBSITE_SELECTION_SYSTEM_PROMPT},
+                    {"role": "user", "content": prompt},
+                ],
                 max_tokens=50,
                 temperature=0.7,  # Some randomness for variety
             )
@@ -805,7 +884,7 @@ Website:"""
         try:
             raw = await self.llm.atext_request(
                 dialog=[
-                    {"role": "system", "content": "You decide whether a person answers a chat message and what they say. Output JSON only."},
+                    {"role": "system", "content": CHAT_REPLY_SYSTEM_PROMPT},
                     {"role": "user", "content": prompt},
                 ],
                 response_format={"type": "json_object"},

@@ -74,28 +74,88 @@ from utils import guardrails
 # worked examples instead of one ({"place_type": "home"}) — that single
 # example anchors weaker models toward answering "home" for anything
 # ambiguous (confirmed: Bielik classified "Commute to school" as "home").
+#
+# Layout (research_notes/scaling/05_prompt_reordering.md): static sentences in
+# the system message; in the user message the environment first, then the
+# agent's place list (changes only when location_knowledge grows), then the
+# per-plan / per-step fields. System prompts bypass str.format(): single braces.
+CUSTOM_PLACE_ANALYSIS_SYSTEM_PROMPT = """As an intelligent analysis system, please determine the type of place the user needs to visit based on their input requirement.
+Match the destination to what the requirement actually describes. Do not default to "home" — only
+choose it when the requirement is explicitly about going home or returning home.
+
+Examples:
+- requirement "Commute to the office" -> {"place_type": "workplace"}
+- requirement "Walk to the nearest cafe" -> {"place_type": "other"}
+- requirement "Return home after work" -> {"place_type": "home"}
+
+Please respond in json format (Do not return any other text), example:
+{
+    "place_type": "workplace"
+}
+"""
+
 CUSTOM_PLACE_ANALYSIS_PROMPT = """
-As an intelligent analysis system, please determine the type of place the user needs to visit based on their input requirement.
-User Plan: {plan}
-User requirement: {intention}
 Other information:
 -------------------------
 {other_info}
 -------------------------
 
 Your output must be a single selection from {place_list} without any additional text or explanation.
-Match the destination to what the requirement actually describes. Do not default to "home" — only
-choose it when the requirement is explicitly about going home or returning home.
+User Plan: {plan}
+User requirement: {intention}
+"""
 
-Examples:
-- requirement "Commute to the office" -> {{"place_type": "workplace"}}
-- requirement "Walk to the nearest cafe" -> {{"place_type": "other"}}
-- requirement "Return home after work" -> {{"place_type": "home"}}
+# Static-first copies of the vendored PlaceSelectionBlock prompts
+# (agentsociety/cityagent/blocks/mobility_block.py PLACE_TYPE_SELECTION_PROMPT,
+# PLACE_SECOND_TYPE_SELECTION_PROMPT, RADIUS_PROMPT). Text identical, only
+# split into system/user and reordered; attached in MobilityBlock.__init__.
+PLACE_TYPE_SELECTION_SYSTEM_PROMPT = """As an intelligent decision system, please determine the type of place the user needs to visit based on their input requirement.
 
-Please respond in json format (Do not return any other text), example:
-{{
-    "place_type": "workplace"
-}}
+Please response in json format (Do not return any other text), example:
+{
+    "place_type": "shopping"
+}
+"""
+
+PLACE_TYPE_SELECTION_PROMPT = """
+Other information: 
+-------------------------
+{other_info}
+-------------------------
+Your output must be a single selection from {poi_category} without any additional text or explanation.
+User Plan: {plan}
+User requirement: {intention}
+"""
+
+PLACE_SECOND_TYPE_SELECTION_PROMPT = """
+Other information: 
+-------------------------
+{other_info}
+-------------------------
+
+Your output must be a single selection from {poi_category} without any additional text or explanation.
+User Plan: {plan}
+User requirement: {intention}
+"""
+
+RADIUS_SYSTEM_PROMPT = """As an intelligent decision system, please determine the maximum travel radius (in meters) based on the current emotional state.
+
+Please analyze how these emotions would affect travel willingness and return only a single integer number between 3000-200000 representing the maximum travel radius in meters. A more positive emotional state generally leads to greater willingness to travel further.
+
+Please response in json format (Do not return any other text), example:
+{
+    "radius": 10000
+}
+"""
+
+RADIUS_PROMPT = """Current weather: ${context.weather}
+Current temperature: ${context.temperature}
+Other information: 
+-------------------------
+${context.other_information}
+-------------------------
+Your current emotion: ${context.current_emotion}
+Your current thought: ${context.current_thought}
 """
 
 # Keyword gate for the home/workplace no-op shortcut below: only trust
@@ -116,7 +176,10 @@ def _intention_supports(intention: str, keywords: tuple[str, ...]) -> bool:
 class MoveBlock(_VendoredMoveBlock):
     def __init__(self, toolbox, agent_memory):
         super().__init__(toolbox, agent_memory)
-        self.placeAnalysisPrompt = FormatPrompt(CUSTOM_PLACE_ANALYSIS_PROMPT)
+        self.placeAnalysisPrompt = FormatPrompt(
+            CUSTOM_PLACE_ANALYSIS_PROMPT,
+            system_prompt=CUSTOM_PLACE_ANALYSIS_SYSTEM_PROMPT,
+        )
 
     async def forward(self, context: DotDict):
         agent_id = await self.memory.status.get("id")
@@ -317,6 +380,21 @@ class MobilityBlock(_VendoredMobilityBlock):
         self.move_block = MoveBlock(toolbox, agent_memory)
         self.dispatcher.register_blocks(
             [self.place_selection_block, self.move_block, self.mobility_none_block]
+        )
+        # Static-first versions of the vendored PlaceSelectionBlock prompts
+        # (same text; the vendored constructor exposes no system prompt).
+        self.place_selection_block.typeSelectionPrompt = FormatPrompt(
+            PLACE_TYPE_SELECTION_PROMPT,
+            system_prompt=PLACE_TYPE_SELECTION_SYSTEM_PROMPT,
+        )
+        self.place_selection_block.secondTypeSelectionPrompt = FormatPrompt(
+            PLACE_SECOND_TYPE_SELECTION_PROMPT,
+            system_prompt=PLACE_TYPE_SELECTION_SYSTEM_PROMPT,
+        )
+        self.place_selection_block.radiusPrompt = FormatPrompt(
+            RADIUS_PROMPT,
+            system_prompt=RADIUS_SYSTEM_PROMPT,
+            memory=agent_memory,
         )
 
     async def forward(self, agent_context: DotDict):

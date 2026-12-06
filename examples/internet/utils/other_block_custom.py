@@ -29,40 +29,49 @@ from agentsociety.logger import get_logger
 
 import json_repair
 
-TIME_AWARE_TIME_ESTIMATE_PROMPT = """As an intelligent agent's time estimation system, please estimate the time needed to complete the current action based on the overall plan and current intention.
+from utils.prompts import TIME_AWARE_SLEEP_PROMPT, TIME_AWARE_SLEEP_SYSTEM_PROMPT
 
-Overall plan:
-{plan}
-
-Current action: {intention}
-Current simulated time: {current_time}
-Current emotion: {emotion_types}
+# Static part first (system message) for vLLM prefix caching, per-step fields
+# in the user message — research_notes/scaling/05_prompt_reordering.md.
+# System prompts bypass str.format(), hence single braces here.
+TIME_AWARE_TIME_ESTIMATE_SYSTEM_PROMPT = """As an intelligent agent's time estimation system, please estimate the time needed to complete the current action based on the overall plan and current intention.
 
 Use the current simulated time as context — e.g. a "quick check" first thing
 in the morning should be short, but do not assume every action is short just
 because it's a small step in a longer plan.
 
 Examples:
-- "Learn programming": {{"time": 120}}
-- "Watch a movie": {{"time": 150}}
-- "Play mobile games": {{"time": 60}}
-- "Read a book": {{"time": 90}}
-- "Exercise": {{"time": 45}}
-- "Prepare for sleep": {{"time": 15}}
-- "Turn off lights before bed": {{"time": 5}}
-- "Check social media": {{"time": 10}}
+- "Learn programming": {"time": 120}
+- "Watch a movie": {"time": 150}
+- "Play mobile games": {"time": 60}
+- "Read a book": {"time": 90}
+- "Exercise": {"time": 45}
+- "Prepare for sleep": {"time": 15}
+- "Turn off lights before bed": {"time": 5}
+- "Check social media": {"time": 10}
 
 Please return the result in JSON format (Do not return any other text), the time unit is [minute], example:
-{{
+{
     "time": 10
-}}
+}
+"""
+
+TIME_AWARE_TIME_ESTIMATE_PROMPT = """Overall plan:
+{plan}
+
+Current action: {intention}
+Current simulated time: {current_time}
+Current emotion: {emotion_types}
 """
 
 
 class OtherNoneBlock(_VendoredOtherNoneBlock):
     def __init__(self, toolbox, agent_memory=None):
         super().__init__(toolbox, agent_memory)
-        self.guidance_prompt = FormatPrompt(template=TIME_AWARE_TIME_ESTIMATE_PROMPT)
+        self.guidance_prompt = FormatPrompt(
+            template=TIME_AWARE_TIME_ESTIMATE_PROMPT,
+            system_prompt=TIME_AWARE_TIME_ESTIMATE_SYSTEM_PROMPT,
+        )
 
     async def forward(self, context: DotDict):
         sim_day, sim_time = self.environment.get_datetime(format_time=True)
@@ -109,3 +118,13 @@ class OtherBlock(_VendoredOtherBlock):
         # replaces rather than duplicates the vendored entry).
         self.other_none_block = OtherNoneBlock(toolbox, agent_memory)
         self.dispatcher.register_blocks([self.sleep_block, self.other_none_block])
+        # The vendored SleepBlock builds its FormatPrompt from
+        # params.sleep_time_estimation_prompt without a system prompt; attach
+        # the static part of the time-aware sleep prompt when that is the one
+        # configured (internet.py), leaving any other prompt untouched.
+        if self.params.sleep_time_estimation_prompt == TIME_AWARE_SLEEP_PROMPT:
+            self.sleep_block.guidance_prompt = FormatPrompt(
+                template=TIME_AWARE_SLEEP_PROMPT,
+                system_prompt=TIME_AWARE_SLEEP_SYSTEM_PROMPT,
+                memory=agent_memory,
+            )

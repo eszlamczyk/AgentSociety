@@ -66,6 +66,7 @@ is inherited unchanged from the vendored NeedsBlock.
 
 import json
 
+from agentsociety.agent import FormatPrompt
 from agentsociety.cityagent.blocks.needs_block import NeedsBlock as _VendoredNeedsBlock
 from agentsociety.logger import get_logger
 
@@ -97,27 +98,21 @@ SATISFACTION_SCHEMA = {
     "additionalProperties": False,
 }
 
-TIME_AWARE_EVALUATION_PROMPT = """You are an evaluation system for an intelligent agent. The agent has performed the following actions to satisfy the {current_need} need:
-
-Goal: {plan_target}
-Current simulated time: {current_time}
-Total time actually spent executing this plan: {total_minutes_elapsed} minutes
-
-Execution log (each line shows the time actually spent on that step):
-{evaluation_results}
-
-Satisfaction levels going into this evaluation (0-1, where 1 = fully satisfied, 0 = completely unsatisfied):
-- hunger_satisfaction: {hunger_satisfaction}
-- energy_satisfaction: {energy_satisfaction}
-- safety_satisfaction: {safety_satisfaction}
-- social_satisfaction: {social_satisfaction}
+# Layout for vLLM prefix caching (research_notes/scaling/05_prompt_reordering.md):
+# the fully static sentences are the system message; the user message starts
+# with the Notes block, which depends only on {current_need} (five values, so
+# each variant stays hot in the cache), and ends with the per-plan fields.
+# Note 1 names the current need mid-sentence, which is why the Notes block is
+# in the user part rather than the system part. Text unchanged.
+TIME_AWARE_EVALUATION_SYSTEM_PROMPT = """You are an evaluation system for an intelligent agent.
 
 Please return an updated value for ALL FOUR satisfaction dimensions.
+"""
 
-Notes:
+TIME_AWARE_EVALUATION_PROMPT = """Notes:
 1. The dimension matching the current need ({current_need}) is the primary
    one this plan was meant to address — update it based on what actually
-   happened, weighing time actually spent (shown above) over whether steps
+   happened, weighing time actually spent (shown below) over whether steps
    report "success". A plan that only spent a few minutes on preparatory
    steps (e.g. "check social media", "prepare for sleep") did NOT
    meaningfully satisfy the need — a real meal, a full night's sleep, or a
@@ -131,9 +126,24 @@ Notes:
    hunger_satisfaction and social_satisfaction; a work meeting that
    included a shared meal could do the same), adjust that dimension too.
 3. Any dimension the plan did NOT meaningfully affect should stay
-   approximately equal to its value above — do not reset unrelated
+   approximately equal to its value below — do not reset unrelated
    dimensions to 0 or 1, and do not invent progress on a need this plan
    had nothing to do with.
+
+The agent has performed the following actions to satisfy the {current_need} need:
+
+Goal: {plan_target}
+Current simulated time: {current_time}
+Total time actually spent executing this plan: {total_minutes_elapsed} minutes
+
+Execution log (each line shows the time actually spent on that step):
+{evaluation_results}
+
+Satisfaction levels going into this evaluation (0-1, where 1 = fully satisfied, 0 = completely unsatisfied):
+- hunger_satisfaction: {hunger_satisfaction}
+- energy_satisfaction: {energy_satisfaction}
+- safety_satisfaction: {safety_satisfaction}
+- social_satisfaction: {social_satisfaction}
 """
 
 
@@ -141,6 +151,13 @@ class TimeAwareNeedsBlock(_VendoredNeedsBlock):
     def __init__(self, *args, **kwargs):
         kwargs.setdefault("evaluation_prompt", TIME_AWARE_EVALUATION_PROMPT)
         super().__init__(*args, **kwargs)
+        # The vendored constructor wraps evaluation_prompt without a system
+        # prompt; re-wrap it so the static sentences lead the request.
+        if kwargs["evaluation_prompt"] == TIME_AWARE_EVALUATION_PROMPT:
+            self.evaluation_prompt = FormatPrompt(
+                template=TIME_AWARE_EVALUATION_PROMPT,
+                system_prompt=TIME_AWARE_EVALUATION_SYSTEM_PROMPT,
+            )
 
     async def evaluate_and_adjust_needs(self, completed_plan):
         evaluation_results = []
