@@ -81,6 +81,9 @@ class LLMConfig(BaseModel):
     timeout: float = Field(30, ge=1, le=MAX_TIMEOUT)
     """Timeout for LLM operations in seconds"""
 
+    max_tokens: Optional[int] = Field(None, ge=1)
+    """Cap on generated tokens for calls that do not pass their own max_tokens"""
+
     @field_serializer("provider")
     def serialize_provider(self, provider: LLMProviderType, info):
         return provider.value
@@ -186,7 +189,7 @@ class LLMActor:
                     messages=dialog,
                     response_format=response_format,
                     temperature=temperature,
-                    max_tokens=max_tokens,
+                    max_tokens=max_tokens if max_tokens is not None else config.max_tokens,
                     top_p=top_p,
                     frequency_penalty=frequency_penalty,
                     presence_penalty=presence_penalty,
@@ -217,7 +220,7 @@ class LLMActor:
                 log["total_errors"] += 1
                 log["error_types"]["connection_error"] += 1
                 if attempt < retries - 1:
-                    time.sleep(random.random() * 2**attempt)
+                    await asyncio.sleep(random.random() * 2**attempt)
                 else:
                     raise e
             except OpenAIError as e:
@@ -228,7 +231,7 @@ class LLMActor:
                 log["total_errors"] += 1
                 log["error_types"]["openai_error"] += 1
                 if attempt < retries - 1:
-                    time.sleep(random.random() * 2**attempt)
+                    await asyncio.sleep(random.random() * 2**attempt)
                 else:
                     raise e
             except asyncio.TimeoutError as e:
@@ -238,7 +241,7 @@ class LLMActor:
                 log["total_errors"] += 1
                 log["error_types"]["timeout_error"] += 1
                 if attempt < retries - 1:
-                    time.sleep(random.random() * 2**attempt)
+                    await asyncio.sleep(random.random() * 2**attempt)
                 else:
                     raise e
             except Exception as e:
@@ -248,7 +251,7 @@ class LLMActor:
                 log["total_errors"] += 1
                 log["error_types"]["other_error"] += 1
                 if attempt < retries - 1:
-                    time.sleep(random.random() * 2**attempt)
+                    await asyncio.sleep(random.random() * 2**attempt)
                 else:
                     raise e
         raise RuntimeError("Failed to get response from LLM")
