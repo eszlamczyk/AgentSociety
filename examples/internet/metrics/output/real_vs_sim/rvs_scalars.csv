@@ -1,0 +1,22 @@
+metric,real_Berlin,real_Croatia,real_Serbia,real_Masovia,real_England,real_min,real_max,"sim[Oct 2026, all fixes]","sim[Oct 2026, all fixes]_ci95","sim[Oct 2026, all fixes]_verdict","sim[May 2026, baseline]","sim[May 2026, baseline]_ci95","sim[May 2026, baseline]_verdict",caveat
+IPs per ID-hour (mean),1.005,1.01,1.02,1.005,1.019,1.005,1.02,1.019219569015725,1.013–1.026,in range,1.0117907148120855,1.006–1.018,in range,
+Events per hourly edge (mean),2.74,2.88,3.24,2.3,2.78,2.3,3.24,1.5674285714285714,1.52–1.625,below,2.4333576110706483,2.22–2.698,in range,event = page/ad hit (real) vs one LLM action (sim)
+Share of hourly edges on fixed_small IPs,0.354,0.37,0.285,0.196,0.743,0.196,0.743,0.7491428571428571,0.7013–0.7932,CI overlaps,0.6875455207574654,0.5887–0.7801,in range,
+Share of hourly edges on mobile IPs,0.225,0.177,0.096,0.418,0.131,0.096,0.418,0.25085714285714283,0.2068–0.2987,in range,0.3124544792425346,0.2199–0.4113,in range,
+Share of hourly edges on fixed_large IPs,0.422,0.453,0.619,0.386,0.126,0.126,0.619,0.0,0–0,below,0.0,0–0,below,
+Hourly snapshot Jaccard (mean),0.08,0.12,0.1,0.09,0.08,0.08,0.12,0.23593231264982162,0.2199–0.252,above,0.2943943011956382,0.2442–0.3542,above,
+IP switches A→B ≤1h per 1e6 edges,15000.0,28000.0,37000.0,11000.0,30000.0,11000.0,37000.0,45142.857142857145,3.411e+04–5.511e+04,CI overlaps,18936.63510560816,1.1e+04–2.767e+04,in range,
+Returns A→B→A ≤2h per 1e6 edges,1000.0,3000.0,4000.0,1000.0,2000.0,1000.0,4000.0,1142.857142857143,0–2970,in range,1456.6642388929351,0–3552,in range,
+Sessions per active ID-day (median),1.0,1.0,1.0,1.0,1.0,1.0,1.0,8.0,7–8,above,6.0,5–6,above,
+Events per session (median),2.0,2.0,2.0,1.0,2.0,1.0,2.0,1.0,1–1,in range,1.0,1–1,in range,
+"Burstiness B, phones (median)",-0.05,-0.04,-0.04,-0.05,-0.05,-0.05,-0.04,-0.18782033471868687,-0.2568–-0.1589,below,-0.10762905911087298,-0.1789–-0.07215,below,
+Mean IDs per active home-IP-hour (peak),1.1,1.1,1.08,1.1,1.06,1.06,1.1,1.4516129032258065,1.374–1.544,above,1.5106382978723405,1.412–1.598,above,
+Home IPs with exactly 1 phone (1P),0.351,0.212,0.29,0.304,0.45,0.212,0.45,0.07,0.03–0.12,below,0.06060606060606061,0.0202–0.11,below,
+Households of 2 IDs (share of groups ≥2),0.555,0.508,0.503,0.511,0.607,0.503,0.607,1.0,1–1,above,1.0,1–1,above,
+Site Gini (events per site),0.988,0.993,0.995,0.992,0.992,0.988,0.995,0.644572637658782,0.5962–0.6286,below,0.6738915816203377,0.6113–0.6775,below,"Gini grows with the number of sites; sim has ~250; agent bootstrap drops sites, so its CI is biased low"
+Top-10 site share of events,0.33,0.68,0.49,0.28,0.33,0.28,0.68,0.24863288370397374,0.2393–0.2651,below,0.26459143968871596,0.2472–0.3028,CI overlaps,"real has 34k–128k sites, sim ~250"
+Zipf slope (top sites),-1.42,-1.43,-1.63,-1.53,-1.13,-1.63,-1.13,-1.2760837246364585,-1.265–-1.171,in range,-1.346113555186022,-1.367–-1.226,in range,"agent bootstrap drops sites, so its CI is shifted"
+ID–IP novelty (per hour),0.41,0.36,0.38,0.31,0.29,0.29,0.41,0.1511688803964554,0.1351–0.1672,below,0.08091940539594544,0.07081–0.09199,below,"real averages 168 h, sim 24 h that are all 'day 1' (cold start biases sim UP)"
+ID–IP surprise (70/15/15 split),0.712,0.758,0.653,0.534,0.381,0.381,0.758,0.04225352112676056,0.01379–0.08281,below,0.018867924528301886,0–0.05625,below,real test ≈ last day of 7; sim test ≈ last 3.6 h of 1 day
+ID–site novelty (per hour),0.5,0.33,0.47,0.57,0.49,0.33,0.57,0.8898880686665364,0.8709–0.9078,above,0.6462214542874279,0.5969–0.7086,above,as above
+ID–site surprise (70/15/15 split),0.526,0.361,0.47,0.558,0.54,0.361,0.558,0.7634146341463415,0.7148–0.8084,above,0.5746268656716418,0.4839–0.7123,CI overlaps,as above

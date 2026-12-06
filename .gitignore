@@ -34,3 +34,5 @@ examples/internet/archive/**/run.log
 examples/internet/**/run.log
 # vLLM API key fetched by examples/internet/hpc/tunnel.sh
 examples/internet/hpc/.vllm_api_key
+# Real cookie-graph reports (confidential source data, used by metrics/real_vs_sim.py)
+examples/internet/real_data/
