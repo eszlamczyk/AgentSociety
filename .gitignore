@@ -32,3 +32,5 @@ venv
 # GitHub rejects blobs >100MB and these regularly exceed it.
 examples/internet/archive/**/run.log
 examples/internet/**/run.log
+# vLLM API key fetched by examples/internet/hpc/tunnel.sh
+examples/internet/hpc/.vllm_api_key
