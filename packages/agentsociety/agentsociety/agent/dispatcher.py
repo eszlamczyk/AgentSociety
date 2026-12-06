@@ -1,7 +1,8 @@
-from typing import Any
+from typing import Any, Optional
 import json_repair
 from openai.types.chat import ChatCompletionToolParam
 
+from ..llm.llm import LLMProviderType
 from ..logger import get_logger
 from ..memory import Memory
 from .block import Block
@@ -32,24 +33,34 @@ class BlockDispatcher:
         toolbox: AgentToolbox,
         agent_memory: Memory,
         selection_prompt: str = DISPATCHER_PROMPT,
+        system_prompt: Optional[str] = None,
     ):
         """Initialize dispatcher with LLM interface.
 
         Args:
             llm: Language model for block selection decisions
+            system_prompt: Optional static system message sent ahead of the
+                selection prompt (static-first layout for prefix caching)
         """
         self.toolbox = toolbox
         self.memory = agent_memory
         self.blocks: dict[str, Block] = {}
-        self.dispatcher_prompt = FormatPrompt(selection_prompt, memory=self.memory)
+        self.dispatcher_prompt = FormatPrompt(
+            selection_prompt, system_prompt=system_prompt, memory=self.memory
+        )
 
-    def register_dispatcher_prompt(self, dispatcher_prompt: str) -> None:
+    def register_dispatcher_prompt(
+        self, dispatcher_prompt: str, system_prompt: Optional[str] = None
+    ) -> None:
         """Register a dispatcher prompt.
 
         Args:
             dispatcher_prompt: Dispatcher prompt
+            system_prompt: Optional static system message (see __init__)
         """
-        self.dispatcher_prompt = FormatPrompt(dispatcher_prompt, memory=self.memory)
+        self.dispatcher_prompt = FormatPrompt(
+            dispatcher_prompt, system_prompt=system_prompt, memory=self.memory
+        )
 
     def register_blocks(self, blocks: list[Block]) -> None:
         """Register multiple processing blocks for dispatching.
@@ -117,21 +128,60 @@ class BlockDispatcher:
             function_schema = self._get_function_schema()
             await self.dispatcher_prompt.format(context=context)
 
-            # Call LLM with tools schema
-            response = await self.toolbox.llm.atext_request(
-                self.dispatcher_prompt.to_dialog(),
-                tools=[function_schema],
-                tool_choice={"type": "function", "function": {"name": "select_block"}},
-            )
+            llm = self.toolbox.llm
+            if all(c.provider == LLMProviderType.VLLM for c in llm.configs):
+                # vLLM does not constrain a forced tool call's arguments to the
+                # schema, and a chat template without tool support (Bielik's)
+                # never shows the model the tool, so it invents block names.
+                # Ask for the same arguments as schema-constrained JSON, with
+                # the block list in the prompt.
+                parameters = function_schema["function"]["parameters"]
+                dialog = self.dispatcher_prompt.to_dialog()
+                # Prefix caching (examples/internet/research_notes/scaling/
+                # 05_prompt_reordering.md): the block list is fixed for a
+                # dispatcher, so it goes into the system message, ahead of
+                # the per-step intention, instead of after it.
+                block_list = (
+                    f"{parameters['properties']['block_name']['description']}\n"
+                    "Answer with a JSON object with the keys block_name and reason."
+                )
+                if dialog[0]["role"] == "system":
+                    dialog[0]["content"] = f"{dialog[0]['content']}\n{block_list}"
+                else:
+                    dialog.insert(0, {"role": "system", "content": block_list})
+                content = await llm.atext_request(
+                    dialog,
+                    response_format={
+                        "type": "json_schema",
+                        "json_schema": {
+                            "name": "select_block",
+                            "schema": parameters,
+                            "strict": True,
+                        },
+                    },
+                )
+                function_args: Any = json_repair.loads(content)
+                if isinstance(function_args, list):   # model wrapped the object in a list
+                    function_args = next((x for x in function_args if isinstance(x, dict)), {})
+            else:
+                # Call LLM with tools schema
+                response = await llm.atext_request(
+                    self.dispatcher_prompt.to_dialog(),
+                    tools=[function_schema],
+                    tool_choice={
+                        "type": "function",
+                        "function": {"name": "select_block"},
+                    },
+                )
 
-            # Check if response has the expected structure
-            if not response.choices or not response.choices[0].message.tool_calls:
-                get_logger().warning("LLM response missing tool_calls")
-                return None
+                # Check if response has the expected structure
+                if not response.choices or not response.choices[0].message.tool_calls:
+                    get_logger().warning("LLM response missing tool_calls")
+                    return None
 
-            function_args: Any = json_repair.loads(
-                response.choices[0].message.tool_calls[0].function.arguments
-            )
+                function_args = json_repair.loads(
+                    response.choices[0].message.tool_calls[0].function.arguments
+                )
             selected_block = function_args.get("block_name")
             reason = function_args.get("reason", "No reason provided")
 

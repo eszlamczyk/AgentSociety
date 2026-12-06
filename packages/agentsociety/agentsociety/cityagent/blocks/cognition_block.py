@@ -332,6 +332,20 @@ class CognitionBlock(Block):
             3. Query LLM for updated emotion scores and summary
             4. Update memory with new emotional state
         """
+        # Prefix caching (examples/internet/research_notes/scaling/
+        # 05_prompt_reordering.md): the sentences that are the same for every
+        # agent and every incident (word list, question, output format) are
+        # the system message; the user message keeps the per-agent profile
+        # first and the per-call fields (intensities, thought, incident) last.
+        # Same text as before; the system message bypasses str.format(), so
+        # its JSON example uses single braces.
+        system_prompt = """
+        In the following 21 words, choose one word to represent your current status:
+        [Joy, Distress, Resentment, Pity, Hope, Fear, Satisfaction, Relief, Disappointment, Pride, Admiration, Shame, Reproach, Liking, Disliking, Gratitude, Anger, Gratification, Remorse, Love, Hate].
+        
+            Please reconsider your emotion intensities: 
+            sadness, joy, fear, disgust, anger, surprise (0 meaning not at all, 10 meaning very much).
+            Return in JSON format, e.g. {"sadness": 5, "joy": 5, "fear": 5, "disgust": 5, "anger": 5, "surprise": 5, "conclusion": "I feel ...", "word": "Relief"}"""
         description_prompt = """
         You are a {gender}, aged {age}, belonging to the {race} race and identifying as {religion}. 
         Your marital status is {marriage_status}, and you currently reside in a {residence} area. 
@@ -341,17 +355,11 @@ class CognitionBlock(Block):
         My current emotion intensities are (0 meaning not at all, 10 meaning very much):
         sadness: {sadness}, joy: {joy}, fear: {fear}, disgust: {disgust}, anger: {anger}, surprise: {surprise}.
         You have the following thoughts: {thought}.
-        In the following 21 words, choose one word to represent your current status:
-        [Joy, Distress, Resentment, Pity, Hope, Fear, Satisfaction, Relief, Disappointment, Pride, Admiration, Shame, Reproach, Liking, Disliking, Gratitude, Anger, Gratification, Remorse, Love, Hate].
         """
 
         incident_prompt = f"{incident}"  # waiting for incident port
-        question_prompt = """
-            Please reconsider your emotion intensities: 
-            sadness, joy, fear, disgust, anger, surprise (0 meaning not at all, 10 meaning very much).
-            Return in JSON format, e.g. {{"sadness": 5, "joy": 5, "fear": 5, "disgust": 5, "anger": 5, "surprise": 5, "conclusion": "I feel ...", "word": "Relief"}}"""
-        question_prompt = description_prompt + incident_prompt + question_prompt
-        question_prompt = FormatPrompt(question_prompt)
+        question_prompt = description_prompt + incident_prompt
+        question_prompt = FormatPrompt(question_prompt, system_prompt=system_prompt)
         emotion = await self.memory.status.get("emotion")
         sadness = emotion["sadness"]
         joy = emotion["joy"]
