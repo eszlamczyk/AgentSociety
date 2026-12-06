@@ -1444,11 +1444,13 @@ class SimulationEngine:
                 else:
                     parent_id = None
                 current_plan = await agent.status.get("current_plan", {})
-                if current_plan is not None and current_plan:
-                    step_index = current_plan.get("index", 0)
-                    action = current_plan.get("steps", [])[step_index].get(
-                        "intention", "Planning"
-                    )
+                # A plan whose step list is empty or shorter than its index
+                # (seen with LLM-generated plans) must not abort the whole
+                # simulation from a bookkeeping write.
+                steps = (current_plan or {}).get("steps") or []
+                step_index = (current_plan or {}).get("index", 0)
+                if isinstance(step_index, int) and 0 <= step_index < len(steps):
+                    action = steps[step_index].get("intention", "Planning")
                 else:
                     action = "Planning"
                 status_summary = await agent.status.get("status_summary", "Nothing")
