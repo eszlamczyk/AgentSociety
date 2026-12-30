@@ -58,10 +58,15 @@ PLGRID_LLM = LLMConfig(
 )
 
 
-def build_config(llm: LLMConfig, agent_count: int, exp_name: str) -> Config:
+def build_config(llm: LLMConfig, agent_count: int, exp_name: str,
+                 start_tick: int = 6 * 60 * 60, home_dir: str | None = None) -> Config:
+    """start_tick: sim seconds after midnight of day 0. home_dir: where sqlite.db
+    goes (default ./agentsociety_data); give each concurrent run its own."""
+    env_extra = {"home_dir": home_dir} if home_dir else {}
     config = Config(
         llm=[llm],
         env=EnvConfig(
+            **env_extra,
             db=DatabaseConfig(
                 enabled=True,
                 db_type="sqlite",
@@ -100,7 +105,7 @@ def build_config(llm: LLMConfig, agent_count: int, exp_name: str) -> Config:
                 ),
             ],
             environment=EnvironmentConfig(
-                start_tick=6 * 60 * 60,    # Start at 06:00 AM
+                start_tick=start_tick,    # default 06:00 AM
             ),
         ),
         logging_level="info"
@@ -109,6 +114,15 @@ def build_config(llm: LLMConfig, agent_count: int, exp_name: str) -> Config:
 
 
 TICKS_PER_STEP = 5 * 60   # 5 minutes of sim time per step
+
+# A step counts as "dead" when guardrails fired but not one LLM call succeeded:
+# the backend is gone and every decision is a fallback (3,000-agent run,
+# 2026-11-08, steps 10-17). Quiet night steps (no calls, no fallbacks) don't count.
+DEAD_STEPS_BEFORE_ABORT = int(os.environ.get("DEAD_STEPS_BEFORE_ABORT", 3))
+
+
+class LLMBackendDead(RuntimeError):
+    pass
 
 
 async def run(config: Config, n_steps: int, metrics_out_dir: str, on_step=None):
@@ -134,6 +148,7 @@ async def run(config: Config, n_steps: int, metrics_out_dir: str, on_step=None):
 
         metrics = MetricsCollector(out_dir=metrics_out_dir)
 
+        dead_streak = 0
         for step in range(n_steps):
             day, tick = engine.environment.get_datetime()
             t0 = time.perf_counter()
@@ -145,7 +160,16 @@ async def run(config: Config, n_steps: int, metrics_out_dir: str, on_step=None):
             if on_step is not None:
                 on_step(step, tick, wall, logs.llm_log)
             fired_note = f" guardrails={sum(fired.values())}" if fired else ""
-            print(f"[step {step+1}/{n_steps}] tick={tick} wall={wall:.1f}s{fired_note}")
+            print(f"[step {step+1}/{n_steps}] day={day} tick={tick} wall={wall:.1f}s"
+                  f" llm_calls={len(logs.llm_log)}{fired_note}", flush=True)
+
+            dead = len(logs.llm_log) == 0 and sum(fired.values()) > 0
+            dead_streak = dead_streak + 1 if dead else 0
+            if dead_streak >= DEAD_STEPS_BEFORE_ABORT:
+                raise LLMBackendDead(
+                    f"{dead_streak} consecutive steps with guardrail fallbacks and zero successful "
+                    f"LLM calls (last: step {step}, day {day}, tick {tick}); stopping instead of "
+                    f"simulating on fallbacks")
 
     finally:
         if metrics is not None:

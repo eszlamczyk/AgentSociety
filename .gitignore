@@ -36,3 +36,5 @@ examples/internet/**/run.log
 examples/internet/hpc/.vllm_api_key
 # Real cookie-graph reports (confidential source data, used by metrics/real_vs_sim.py)
 examples/internet/real_data/
+# Slurm notification address for launch_run.sh (personal)
+examples/internet/hpc/.mail_user

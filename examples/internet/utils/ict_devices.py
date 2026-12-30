@@ -4,6 +4,7 @@ Devices have different capabilities and enable different types of internet usage
 """
 
 import uuid
+import random
 from enum import Enum
 from typing import Optional
 from dataclasses import dataclass, field, replace as dc_replace
@@ -183,18 +184,21 @@ DEVICE_CONFIGS = {
 }
 
 
-def assign_devices_to_agent(age: int, occupation: str) -> list[ICTDevice]:
+def assign_devices_to_agent(age: int, occupation: str, rng: random.Random | None = None) -> list[ICTDevice]:
     """
     Assign ICT devices to an agent based on their demographics.
 
     Args:
         age: Agent's age
         occupation: Agent's occupation
+        rng: random source; pass a seeded one so runs get the same device mix
+            (unseeded, 1000_4h runs differed by 52 desktops; note 10)
 
     Returns:
         List of ICTDevice objects owned by the agent
     """
-    import random
+    if rng is None:
+        rng = random.Random()
 
     devices = []
 
@@ -203,34 +207,34 @@ def assign_devices_to_agent(age: int, occupation: str) -> list[ICTDevice]:
         return dc_replace(DEVICE_CONFIGS[device_type], _site_browser_ids={})
 
     # Almost everyone has a smartphone (95% for age 18-65)
-    if age < 70 and random.random() < 0.95:
+    if age < 70 and rng.random() < 0.95:
         devices.append(_new(DeviceType.SMARTPHONE))
-    elif age >= 70 and random.random() < 0.60:
+    elif age >= 70 and rng.random() < 0.60:
         devices.append(_new(DeviceType.SMARTPHONE))
 
     # Work-related devices
     work_occupations = ["Engineer", "Manager", "Teacher", "Doctor", "Businessman"]
     if occupation in work_occupations:
         # 80% chance of having a laptop
-        if random.random() < 0.80:
+        if rng.random() < 0.80:
             devices.append(_new(DeviceType.LAPTOP))
         # 30% chance of having a desktop at home
-        if random.random() < 0.30:
+        if rng.random() < 0.30:
             devices.append(_new(DeviceType.DESKTOP))
 
     # Students often have laptops
     if occupation == "Student":
-        if random.random() < 0.95:
+        if rng.random() < 0.95:
             devices.append(_new(DeviceType.LAPTOP))
 
     # Artists might have tablets
     if occupation == "Artist":
-        if random.random() < 0.40:
+        if rng.random() < 0.40:
             devices.append(_new(DeviceType.TABLET))
 
     # Some people just have desktop at home
     if not devices or (len(devices) == 1 and devices[0].device_type == DeviceType.SMARTPHONE):
-        if random.random() < 0.80:
+        if rng.random() < 0.80:
             devices.append(_new(DeviceType.DESKTOP))
 
     # If no devices assigned (rare for elderly), they have no device

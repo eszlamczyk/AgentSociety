@@ -34,6 +34,8 @@ from utils.ict_devices import assign_devices_to_agent, get_device_awareness_text
 from utils.device_logger import log_device_usage, log_internet_browsing, log_position_change
 from utils.needs_block_custom import TimeAwareNeedsBlock
 from utils import guardrails
+
+DEVICE_SEED = int(os.environ.get("DEVICE_SEED", "0"))
 from agentsociety.logger import get_logger
 
 logger = logging.getLogger(__name__)
@@ -386,6 +388,16 @@ class InternetAgent(SocietyAgent):
         if current_plan:
             step_index = current_plan.get("index", 0)
             steps = current_plan.get("steps", [])
+            if not 0 <= step_index < len(steps):
+                # PlanBlock accepts an LLM plan with "steps": [] (its validation
+                # only loops over the steps). Vendored check_and_update_step then
+                # raises IndexError on every tick before plan_generation can
+                # replace the plan, freezing the agent for the rest of the run
+                # (42 agents / 1.6% of agent-steps in 1000_7d_2026-12-20).
+                # Drop the plan so a new one is generated this tick.
+                print(f"$DEBUG$ - {self.name}: dropping unusable plan {current_plan.get('target')!r} (index {step_index}, {len(steps)} steps)")
+                await self.memory.status.update("current_plan", None)
+                return True
             if step_index < len(steps):
                 evaluation = steps[step_index].get("evaluation")
                 if evaluation and evaluation.get("success") is False:
@@ -510,7 +522,9 @@ class InternetAgent(SocietyAgent):
         occupation = await self.memory.status.get("occupation", default_value="Other")
 
         # Assign devices based on demographics
-        self.ict_devices = assign_devices_to_agent(age, occupation)
+        # Seeded per agent (string seeds hash deterministically) so every run
+        # with the same population gets the same devices.
+        self.ict_devices = assign_devices_to_agent(age, occupation, rng=random.Random(f"devices:{DEVICE_SEED}:{self.id}"))
 
         device_names = [d.name for d in self.ict_devices if d.device_type.value != "none"]
         print(f"$ANTENA$ - {self.name} owns ICT devices: {', '.join(device_names) if device_names else 'none'}")

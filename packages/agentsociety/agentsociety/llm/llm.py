@@ -230,6 +230,12 @@ class LLMActor:
                 )
                 log["total_errors"] += 1
                 log["error_types"]["openai_error"] += 1
+                # A 4xx other than timeout/conflict/rate limit (bad request,
+                # prompt over the context length, auth) fails the same way
+                # every time; 10 retries with back-off only stall the agent.
+                status = getattr(e, "status_code", None)
+                if status is not None and 400 <= status < 500 and status not in (408, 409, 429):
+                    raise e
                 if attempt < retries - 1:
                     await asyncio.sleep(random.random() * 2**attempt)
                 else:
